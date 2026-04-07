@@ -45,10 +45,31 @@ $jsonPath = __DIR__ . '/portab.json';
 $jsonData = carregarJson($jsonPath);
 
 /*************************
- * OPERADORAS (DINÂMICAS)
+ * NORMALIZAÇÃO DO JSON
  *************************/
+foreach ($jsonData as &$item) {
+    if (isset($item['OPERADORA'])) {
+        $item['Operadora'] = $item['OPERADORA'];
+    }
+    if (isset($item['REDE'])) {
+        $item['Rede'] = $item['REDE'];
+    }
+    if (!isset($item['UF'])) {
+        $item['UF'] = '';
+    }
+}
+unset($item);
+
+/*************************
+ * FILTRO DE OPERADORAS
+ *************************/
+$redeSelecionada = $_POST['rede'] ?? '';
+
 $operadoras = [];
 foreach ($jsonData as $item) {
+    if ($redeSelecionada && $item['Rede'] !== $redeSelecionada) {
+        continue;
+    }
     $operadoras[$item['Operadora']] = true;
 }
 ksort($operadoras);
@@ -56,15 +77,21 @@ ksort($operadoras);
 /*************************
  * PROCESSAMENTO
  *************************/
-$resultado = '';
+$resultado1 = '';
+$resultado2 = '';
 $erro = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $ntl = preg_replace('/\D/', '', $_POST['ntl'] ?? '');
     $operadoraEscolhida = $_POST['operadora'] ?? '';
+    $redeSelecionada = $_POST['rede'] ?? '';
 
-    if (strlen($ntl) < 10) {
+    if (!$redeSelecionada) {
+        $erro = 'Selecione o tipo de rede';
+    } elseif (!$operadoraEscolhida) {
+        $erro = 'Selecione uma operadora';
+    } elseif (strlen($ntl) < 10) {
         $erro = 'NTL inválido';
     } else {
 
@@ -80,7 +107,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             foreach ($jsonData as $item) {
                 if (
                     strcasecmp($item['Operadora'], $operadoraEscolhida) === 0 &&
-                    $item['UF'] === $uf
+                    $item['Rede'] === $redeSelecionada &&
+                    (
+                        ($redeSelecionada === 'STFC' && $item['UF'] === $uf) || ($redeSelecionada === 'SMP' && $item['UF'] === $uf)
+                    )
                 ) {
                     $config = $item;
                     break;
@@ -96,13 +126,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $rnp  = substr($rnpCsp, 0, 3);
                 $csp  = substr($rnpCsp, 2, 3);
-                $csp1  = substr($rnpCsp, 3, 2);
+                $csp1 = substr($rnpCsp, 3, 2);
                 $rand = $csp;
 
                 $nue = "E{$rand}{$ntl}";
-
+                // SMP e STFC podem usar o mesmo formato (ou adaptar depois)
                 $resultado1 ="CNTLPO:ISV=portab,NTL=\"{$ntl}\",EIP=S_INF,RNP=\"{$rnp}\",CSP={$csp1},CNL=S_INF,NUE=\"{$nue}\",NUF=S_INF,TBR=1,TPB=PREST;\n";
                 $resultado2 ="MNTLPO:ISV=portab,NTL=\"{$ntl}\",CDO=\"00{$cdo}\";";
+                if ($redeSelecionada == 'STFC'){
+                $resultado1 ="CNTLPO:ISV=portab,NTL=\"{$ntl}\",EIP=S_INF,RNP=\"{$rnp}\",CSP={$csp1},CNL={$ddd}000,NUE=\"{$nue}\",NUF=S_INF,TBR=1,TPB=PREST;\n";      
+                }
+                if ($redeSelecionada == 'STFC' && $operadoraEscolhida == 'Brisanet Serviços de Telecomunicações S.A.'){
+                $nue = "E55{$rand}{$ntl}";
+                $resultado1 ="CNTLPO:ISV=portab,NTL=\"{$ntl}\",EIP=S_INF,RNP=\"{$rnp}\",CSP={$csp1},CNL={$ddd}000,NUE=\"{$nue}\",NUF=S_INF,TBR=1,TPB=PREST;\n";                   
+                }
             }
         }
     }
@@ -113,7 +150,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<title>Gerador de Portabilidade</title>
+<title>Geomago do Portab</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -123,19 +160,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <h1>Geomago do Portab</h1>
 
 <form method="POST">
-    <label>NTL</label>
-    <input name="ntl" value="<?= htmlspecialchars($_POST['ntl'] ?? '') ?>" placeholder="Ex: 86996474805">
 
-    <label>Operadora</label>
-    <select name="operadora">
+    <label>Tipo de Rede</label>
+    <select name="rede" onchange="this.form.submit()">
         <option value="">Selecione</option>
-        <?php foreach ($operadoras as $op => $_): ?>
-            <option value="<?= htmlspecialchars($op) ?>"
-                <?= ($op === ($_POST['operadora'] ?? '')) ? 'selected' : '' ?>>
-                <?= htmlspecialchars($op) ?>
-            </option>
-        <?php endforeach; ?>
+        <option value="SMP" <?= $redeSelecionada === 'SMP' ? 'selected' : '' ?>>SMP</option>
+        <option value="STFC" <?= $redeSelecionada === 'STFC' ? 'selected' : '' ?>>STFC</option>
     </select>
+
+    <?php if ($redeSelecionada): ?>
+        <label>Operadora</label>
+        <select name="operadora">
+            <option value="">Selecione</option>
+            <?php foreach ($operadoras as $op => $_): ?>
+                <option value="<?= htmlspecialchars($op) ?>"
+                    <?= ($op === ($_POST['operadora'] ?? '')) ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($op) ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+    <?php endif; ?>
+
+    <label>NTL</label>
+    <input name="ntl" value="<?= htmlspecialchars($_POST['ntl'] ?? '') ?>" placeholder="Ex: 85999999999">
 
     <button>Gerar Comandos</button>
 </form>
@@ -147,11 +194,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <?php if ($resultado1): ?>
     <div class="resultado"><?= htmlspecialchars($resultado1) ?></div>
 <?php endif; ?>
+
 <?php if ($resultado2): ?>
     <div class="resultado"><?= htmlspecialchars($resultado2) ?></div>
 <?php endif; ?>
 
-<div class="footer">Sistema Interno • Portabilidade SMP</div>
+<div class="footer">Sistema Interno • Portabilidade SMP/STFC</div>
 <div class="footer">Desenvolvido por: Pedro Alcantara</div>
 </div>
 
